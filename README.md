@@ -76,7 +76,9 @@ cmake --build build/android -j 8
 cd build/android/android-build && ./gradlew assembleDebug
 ```
 
-产物：`build/android/android-build/build/outputs/apk/debug/android-build-debug.apk`
+产物：`build/android/android-build/build/outputs/apk/debug/android-build-debug.apk`，debug 包用调试密钥自动签名，可直接安装。
+
+release 包默认不签名，**装不上**（`INSTALL_PARSE_FAILED_NO_CERTIFICATES`）。用 Qt Creator 构建时在 Projects → Build → Application Signature 里填自己的 keystore 和别名（勾上 Sign package），才会产出已签名包。
 
 ## 目录结构
 
