@@ -1,5 +1,6 @@
 #include "core/SampleBuffer.h"
 
+#include <QDateTime>
 #include <QtMath>
 
 #include <algorithm>
@@ -131,9 +132,15 @@ void SampleBuffer::append(const SampleBlock &block)
     if (!m_segments.isEmpty()) {
         const Segment &tail = m_segments.last();
         const qint64 gap = block.startMs - tail.endMs();
-        if (qAbs(gap) > 1 && qAbs(gap) < 120000)
+        // 每 2 秒最多一条：多路订阅时断点会成百上千次出现，逐条打印会把
+        // Qt Creator 的「应用程序输出」刷死（曾经把 IDE 都卡住）
+        static qint64 s_lastWarnMs = 0;
+        const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+        if (qAbs(gap) > 1 && qAbs(gap) < 120000 && nowMs - s_lastWarnMs > 2000) {
+            s_lastWarnMs = nowMs;
             qWarning("SampleBuffer 断点: gap=%lldms rate=%.3f samples=%d",
                      gap, block.sampleRate, block.samples.size());
+        }
     }
 
     m_segments.insert(pos, seg);

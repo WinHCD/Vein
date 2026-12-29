@@ -10,6 +10,8 @@
 #include <QVariantList>
 #include <QVector>
 
+#include <memory>
+
 namespace sw {
 
 class WaveformModel;
@@ -122,6 +124,16 @@ private:
         bool hasSelection = false;
     };
 
+    // 跨线程绘制数据：GUI 线程写、渲染线程读。用 shared_ptr 持有，
+    // 渲染线程先取一份引用再加锁，这样即使 item 先被析构，
+    // mutex 也不会在使用过程中被销毁（Android 上直接 FORTIFY abort：
+    // pthread_mutex_lock called on a destroyed mutex，退出时必崩）
+    struct SharedPaint
+    {
+        QMutex mutex;
+        PaintData data;
+    };
+
     void scheduleRebuild();
     void rebuild();
     double scaleFor(int channel, int rowTop, const QVector<ColumnEnvelope> &env,
@@ -146,8 +158,7 @@ private:
     qint64 m_selectionFrom = 0;
     qint64 m_selectionTo = 0;
 
-    PaintData m_paint;
-    QMutex m_mutex;
+    std::shared_ptr<SharedPaint> m_shared = std::make_shared<SharedPaint>();
     bool m_dirty = true;
     bool m_layoutDirty = true;
     double m_rebuildCostMs = 0.0;

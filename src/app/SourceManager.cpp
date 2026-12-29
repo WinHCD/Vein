@@ -39,12 +39,14 @@ SourceManager::SourceManager(WaveformModel *model, QObject *parent)
 
 SourceManager::~SourceManager()
 {
-    stopAll();
+    // 退出路径上不能做长时间阻塞：数据源线程可能正卡在 socket 读 / 大缓冲区解析里，
+    // 一 wait 就把主线程（UI 线程 / 退出流程）拖住，Android 上表现为应用退不掉、
+    // Qt Creator 一直等应用结束，看起来像 IDE 卡死。
     for (Entry &entry : m_entries) {
-        if (entry.thread) {
-            entry.thread->quit();
-            entry.thread->wait(3000);
-        }
+        if (!entry.thread)
+            continue;
+        entry.thread->quit();
+        entry.thread->wait(200);
     }
 }
 
@@ -166,8 +168,9 @@ void SourceManager::stopSource(int index)
     Entry &entry = m_entries[index];
     if (!entry.thread || !entry.thread->isRunning())
         return;
+    // 只投递停止请求，不阻塞等待：阻塞式跨线程调用在「线程正忙 / 已退出」时会挂死 UI
     QMetaObject::invokeMethod(entry.source, [source = entry.source]() { source->stop(); },
-                              Qt::BlockingQueuedConnection);
+                              Qt::QueuedConnection);
     entry.status = QStringLiteral("已停止");
     emit sourceStatusChanged(index, entry.status);
 }
@@ -176,10 +179,10 @@ void SourceManager::stopAll()
 {
     for (int i = 0; i < m_entries.size(); ++i) {
         Entry &entry = m_entries[i];
-        if (!entry.thread || !entry.thread->isRunning())
+        if (!entry.thread || !entry.source)
             continue;
         QMetaObject::invokeMethod(entry.source, [source = entry.source]() { source->stop(); },
-                                  Qt::BlockingQueuedConnection);
+                                  Qt::QueuedConnection);
     }
 }
 
@@ -188,14 +191,16 @@ void SourceManager::removeAll()
     for (Entry &entry : m_entries) {
         if (!entry.thread)
             continue;
-        if (entry.thread->isRunning()) {
+        if (entry.source) {
             QMetaObject::invokeMethod(entry.source, [source = entry.source]() { source->stop(); },
-                                      Qt::BlockingQueuedConnection);
-            entry.thread->quit();
-            entry.thread->wait(3000);
+                                      Qt::QueuedConnection);
         }
-        // source 由 QThread::finished → deleteLater 在子线程退出时回收
-        entry.thread->deleteLater();
+        entry.thread->quit();      // 线程安全：让事件循环退出，socket 随之关闭
+        entry.thread->wait(200);   // 最多等 200 ms，超时也不再拖住界面
+        // source 由 QThread::finished → deleteLater 回收；线程若还没退干净，
+        // 交给 finished 信号自己删，绝不在 UI 线程死等
+        connect(entry.thread, &QThread::finished, entry.thread, &QObject::deleteLater);
+        entry.thread->setParent(nullptr);
     }
     m_entries.clear();
     emit sourcesChanged();
@@ -240,8 +245,7 @@ void SourceManager::handleChannels(const QVector<ChannelInfo> &channels)
 {
     if (!m_model)
         return;
-    for (const ChannelInfo &info : channels)
-        m_model->upsertChannel(info);
+    m_model->upsertChannels(channels);
 }
 
 } // namespace sw

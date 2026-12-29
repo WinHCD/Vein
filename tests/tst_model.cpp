@@ -147,6 +147,49 @@ private slots:
         QCOMPARE(collected.first().samples.size(), 100);
     }
 
+    void batchChannelCreationEmitsSingleReset()
+    {
+        WaveformModel model;
+        model.setMaxChannels(256);   // 本用例关心批量行为，先放宽通道上限
+        QSignalSpy reset(&model, &WaveformModel::channelsReset);
+        QSignalSpy updated(&model, &WaveformModel::channelUpdated);
+
+        // 通配订阅（台站填 *）会一次涌入几十上百个新通道：
+        // 整批只允许排序/重置一次，否则 O(N²) + 界面反复重建会假死
+        QVector<SampleBlock> blocks;
+        for (int i = 0; i < 200; ++i)
+            blocks.append(makeBlock(QStringLiteral("ST%1").arg(i, 3, 10, QLatin1Char('0')),
+                                    0, 50, 100.0));
+        model.ingestMany(blocks);
+
+        QCOMPARE(model.channelCount(), 200);
+        QCOMPARE(reset.count(), 1);
+
+        // 已有通道后续到包只更新时间范围，不再逐个发 channelUpdated
+        QVector<SampleBlock> more;
+        for (int i = 0; i < 200; ++i)
+            more.append(makeBlock(QStringLiteral("ST%1").arg(i, 3, 10, QLatin1Char('0')),
+                                  500, 50, 100.0, 1.0f));
+        model.ingestMany(more);
+
+        QCOMPARE(reset.count(), 1);
+        QCOMPARE(updated.count(), 0);
+        QCOMPARE(model.totalSamples(), 20000);
+
+        // 通道上限：通配订阅涌入过多台站时只收上限内的，并只提示一次
+        WaveformModel limited;
+        limited.setMaxChannels(64);
+        QSignalSpy limitHit(&limited, &WaveformModel::channelLimitHit);
+        QVector<SampleBlock> flood;
+        for (int i = 0; i < 120; ++i)
+            flood.append(makeBlock(QStringLiteral("FL%1").arg(i, 3, 10, QLatin1Char('0')),
+                                   0, 20, 100.0));
+        limited.ingestMany(flood);
+        QCOMPARE(limited.channelCount(), 64);
+        QCOMPARE(limitHit.count(), 1);
+        QCOMPARE(limitHit.first().first().toInt(), 64);
+    }
+
     void removedChannelUpdatesIndex()
     {
         WaveformModel model;

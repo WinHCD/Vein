@@ -5,14 +5,17 @@ import QtQuick.Layouts
 Popup {
     id: dialog
     property var theme
+    property real imeHeight: 0
     property var captureItem
     property bool publicStorage: false
 
     modal: true
-    anchors.centerIn: parent
+    // 顶部对齐：键盘弹出时只缩短高度，顶部不动，避免弹窗上下跳
+    x: (parent ? parent.width - width : 0) / 2
+    y: 16
     // 高度：直接给足内容所需高度，屏幕不够时才收缩并滚动（不再用 implicitHeight 估算，避免算小导致截断）
     width: Math.min(parent ? parent.width - 24 : 360, 420)
-    height: Math.min(parent ? parent.height - 16 : 460, 460)
+    height: Math.min(parent ? parent.height - imeHeight - 32 : 460, 460)
     padding: 0
 
     background: Rectangle {

@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
+import QtQuick.Window
 import Vein.Core 1.0
 
 ApplicationWindow {
@@ -22,6 +23,22 @@ ApplicationWindow {
     Theme { id: theme }
     property bool selectMode: false
     property var tickList: []
+
+    // 只要有弹窗（数据源 / 适配 / 导出 / 通道 / 状态）开着，就冻结视口高度。
+    // 键盘弹出时 Android 先改窗口高度、稍后才把 inputMethod.visible 置真，
+    // 只看 visible 会漏掉第一帧，波形行会先动一下再回来（画面"漂移"）。
+    // 键盘占用的高度（逻辑像素）。manifest 用 adjustNothing，窗口不再被系统改尺寸，
+    // 由弹窗自己让出键盘区域——否则窗口一缩，整个应用画面会跟着上下跳
+    readonly property real keyboardHeight: {
+        if (!Qt.inputMethod.visible)
+            return 0
+        const h = Qt.inputMethod.keyboardRectangle.height
+        return h > height * 1.2 ? h / Screen.devicePixelRatio : h
+    }
+
+    readonly property bool dialogOpen: sourceDialog.opened || channelDialog.opened
+                                       || exportDialog.opened || fitDialog.opened
+                                       || infoSheet.opened
 
     function refreshTicks() {
         tickList = wave.timeTicks()
@@ -153,7 +170,12 @@ ApplicationWindow {
                 selectionColor: Qt.rgba(theme.selection.r, theme.selection.g,
                                         theme.selection.b, 0.22)
                 onWidthChanged: controller.viewportWidth = width
-                onHeightChanged: controller.viewportHeight = height
+                // 弹窗打开期间窗口高度会被键盘改小，此时不重算行高，
+                // 否则波形行会先整体移动、键盘收起后又弹回来（画面"漂移"）
+                onHeightChanged: {
+                    if (!root.dialogOpen)
+                        controller.viewportHeight = height
+                }
             }
 
             ChannelOverlay {
@@ -161,6 +183,20 @@ ApplicationWindow {
                 theme: theme
                 rows: controller.channelRows
                 scaleLabels: wave.scaleLabels
+            }
+
+            // 弹窗全部关闭后补一次同步：此时键盘已收起、窗口高度才是最终值
+            Connections {
+                target: root
+                function onDialogOpenChanged() {
+                    if (!root.dialogOpen)
+                        viewportSync.restart()
+                }
+            }
+            Timer {
+                id: viewportSync
+                interval: 120
+                onTriggered: controller.viewportHeight = waveArea.height
             }
 
             // 空数据提示
@@ -454,10 +490,10 @@ ApplicationWindow {
         }
     }
 
-    SourceDialog { id: sourceDialog; theme: theme }
+    SourceDialog { id: sourceDialog; theme: theme; imeHeight: root.keyboardHeight }
     ChannelDialog { id: channelDialog; theme: theme }
-    ExportDialog { id: exportDialog; theme: theme; captureItem: wave }
-    FitDialog { id: fitDialog; theme: theme }
+    ExportDialog { id: exportDialog; theme: theme; captureItem: wave; imeHeight: root.keyboardHeight }
+    FitDialog { id: fitDialog; theme: theme; imeHeight: root.keyboardHeight }
     InfoSheet { id: infoSheet; theme: theme }
     Toast { id: toast; theme: theme }
 

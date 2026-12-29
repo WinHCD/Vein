@@ -14,6 +14,7 @@
 #include <QtQml/qqml.h>
 
 #include <cstdio>
+#include <cstdlib>
 
 namespace {
 
@@ -78,5 +79,14 @@ int main(int argc, char *argv[])
     if (engine.rootObjects().isEmpty())
         return -1;
 
-    return app.exec();
+    const int exitCode = app.exec();
+#ifdef Q_OS_ANDROID
+    // Qt 6.8 在 Android 上退出时会崩在渲染线程收尾阶段：
+    // FORTIFY: pthread_mutex_lock called on a destroyed mutex -> SIGABRT，
+    // 属于 Qt 场景图 / QtActivity 的拆除顺序问题（渲染线程还没停，对象已经析构）。
+    // 应用状态都已在改动时写入 QSettings 与文件，这里直接结束进程，
+    // 跳过这条会崩溃的析构链；桌面端仍走正常析构。
+    std::_Exit(exitCode);
+#endif
+    return exitCode;
 }

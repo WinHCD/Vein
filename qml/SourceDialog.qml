@@ -5,15 +5,19 @@ import QtQuick.Layouts
 Popup {
     id: dialog
     property var theme
+    property real imeHeight: 0   // 键盘遮挡的高度，由主界面注入
     property var files: []
     property bool publicStorage: false
     property var selectedFiles: []
 
     modal: true
-    anchors.centerIn: parent
+    // 顶部对齐而不是居中：键盘弹出时窗口变矮，这里只缩短弹窗高度，
+    // 顶部始终不动；居中的话弹窗会跟着中间的窗口尺寸上下来回跳（看着像"漂移"）
+    x: (parent ? parent.width - width : 0) / 2
+    y: 16
     // 高度：给足内容高度，屏幕（横屏/键盘）不够时收缩并由内部滚动
     width: Math.min(parent ? parent.width - 24 : 360, 440)
-    height: Math.min(parent ? parent.height - 16 : 660, 660)
+    height: Math.min(parent ? parent.height - imeHeight - 32 : 660, 660)
     padding: 0
 
     readonly property var kinds: ["FDSNWS", "WWS", "SeedLink", "EWS", "模拟源", "本地文件"]

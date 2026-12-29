@@ -74,6 +74,8 @@ private:
     void processBuffer();
     void handleInfo(const QByteArray &text);
     void handleData(const QByteArray &payload, const QByteArray &sequence);
+    /// 把短时间内的多个包合并成一次信号（通配订阅时服务端会成批推送）
+    void flushPending();
     void sendSelection();
     /// 构造单路订阅的选择命令（STATION/SELECT 或 DATA，不含 END，END 由 sendSelection 统一追加）
     QByteArray buildSelection(const SourceConfig &config) const;
@@ -96,6 +98,9 @@ private:
     qint64 m_lastPacketMs = 0;
     QByteArray m_buffer;
     MiniSeedStream m_stream;
+    QTimer *m_flush = nullptr;
+    QVector<SampleBlock> m_pendingBlocks;
+    QVector<ChannelInfo> m_pendingInfos;
     bool m_helloDone = false;
     QVector<Subscription> m_subscriptions;
     bool m_started = false;

@@ -31,6 +31,7 @@ CMakeLists.txt.user*
 
 # 临时与系统文件
 .screenshots/
+log/
 Thumbs.db
 .DS_Store
 *.tmp

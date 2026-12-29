@@ -47,10 +47,16 @@ AppController::AppController(QObject *parent)
         emit channelRowsChanged();
     });
     connect(m_model, &WaveformModel::channelUpdated, this, [this]() {
+        // 行标签里的采样率可能变化，标记脏即可；统计数字由 dataUpdated() 统一刷新，
+        // 通道多时逐通道 emit statsChanged() 会变成 O(N²)
         m_rowsDirty = true;
-        emit statsChanged();
     });
 
+    connect(m_model, &WaveformModel::channelLimitHit, this, [this](int limit) {
+        const QString text = QStringLiteral("通道数已达上限 %1，其余台站不再显示").arg(limit);
+        setStatus(text);
+        emit toast(text);
+    });
     connect(m_sources, &SourceManager::errorRaised, this, [this](const QString &message) {
         setStatus(message);
         // 断网重连期间相同错误会反复上报，30 秒内同文只弹一次，避免 toast 刷屏
@@ -82,8 +88,7 @@ AppController::~AppController()
     QSettings settings;
     settings.setValue(QStringLiteral("view/rowHeight"), m_rowHeight);
     settings.setValue(QStringLiteral("view/autoScale"), m_autoScale);
-    if (m_sources)
-        m_sources->stopAll();
+    // 不在析构里等数据源线程：SourceManager 的析构只做 quit + 200 ms 以内的等待
 }
 
 void AppController::setStatus(const QString &text)
@@ -205,9 +210,13 @@ void AppController::ensureWindow()
     const qint64 earliest = m_model->earliestMs();
 
     if (!m_windowInitialized || m_viewEnd <= m_viewStart) {
-        const qint64 span = qBound<qint64>(qint64(10000),
-                                           qMax<qint64>(latest - earliest, qint64(60000)),
-                                           qint64(300000));
+        // 分页视图下保持用户设定的一页宽度（默认 5 分钟）。原来是按「已有数据长度」自适应，
+        // 于是 SeedLink 刚接入只有几十秒数据时，5 分钟窗口会被压成 1 分钟
+        const qint64 span = (m_fitLayout && m_fitSpanMs > 0)
+            ? m_fitSpanMs
+            : qBound<qint64>(qint64(10000),
+                             qMax<qint64>(latest - earliest, qint64(60000)),
+                             qint64(300000));
         m_viewEnd = latest;
         m_viewStart = latest - span;
         m_windowInitialized = true;

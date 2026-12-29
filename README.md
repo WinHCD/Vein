@@ -101,7 +101,7 @@ release 包默认不签名，**装不上**（`INSTALL_PARSE_FAILED_NO_CERTIFICAT
 │   ├── storage/            # 导出服务
 │   └── app/                # AppController（QML 门面）、SourceManager、Android 存储
 ├── tests/                  # 单元与性能测试
-├── docs/                   # 使用说明
+├── docs/                   # 使用说明、更新日志
 └── deliverables/           # 界面截图
 ```
 
@@ -113,4 +113,4 @@ release 包默认不签名，**装不上**（`INSTALL_PARSE_FAILED_NO_CERTIFICAT
 
 本项目代码采用 [MIT 许可证](LICENSE)。
 
-安装包里打包了 Qt 6.8.3（Core / Gui / Network / Qml / Quick / QuickControls2），这些库以 [LGPLv3](https://www.gnu.org/licenses/lgpl-3.0.html) 方式使用：APK 内为动态库（`libQt6*.so`），可按 LGPL 要求自行替换；Qt 源码可从 <https://download.qt.io/official_releases/qt/6.8/> 获取。
+安装包里打包了 Qt 6.8.3（Core / Gui / Network / Qml / Quick / QuickControls2），这些库以 [LGPLv3](LICENSES/LGPL-3.0.txt) 方式使用：APK 内为动态库（`libQt6*.so`），可按 LGPL 要求自行替换；Qt 源码可从 <https://download.qt.io/official_releases/qt/6.8/> 获取。

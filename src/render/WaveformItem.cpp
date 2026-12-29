@@ -516,8 +516,9 @@ void WaveformItem::rebuild()
     }
 
     {
-        QMutexLocker locker(&m_mutex);
-        m_paint = paint;
+        const auto shared = m_shared;
+        QMutexLocker locker(&shared->mutex);
+        shared->data = paint;
     }
     m_dirty = false;
     m_rebuildCostMs = double(timer.nsecsElapsed()) / 1e6;
@@ -540,10 +541,13 @@ QSGNode *WaveformItem::updatePaintNode(QSGNode *node, UpdatePaintNodeData *)
         root->appendChildNode(createLayer(m_selectionColor, QSGGeometry::DrawTriangleStrip));
     }
 
+    // 先拿一份引用再加锁：即便 GUI 线程此刻正在析构 item，
+    // 这块共享数据（含 mutex）也仍然有效
+    const auto shared = m_shared;
     PaintData paint;
     {
-        QMutexLocker locker(&m_mutex);
-        paint = m_paint;
+        QMutexLocker locker(&shared->mutex);
+        paint = shared->data;
     }
 
     applyLines(static_cast<QSGGeometryNode *>(root->childAtIndex(0)), paint.grid, m_gridColor);

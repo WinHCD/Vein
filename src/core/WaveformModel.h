@@ -32,6 +32,8 @@ public:
     void ingest(const SampleBlock &block);
     void ingestMany(const QVector<SampleBlock> &blocks);
     void upsertChannel(const ChannelInfo &info);
+    /// 批量登记通道：整批只排序/重置一次，避免通配订阅时逐通道刷新
+    void upsertChannels(const QVector<ChannelInfo> &infos);
     void removeChannel(const TraceId &id);
     void clear();
 
@@ -40,6 +42,8 @@ public:
     void setAllVisible(bool visible);
     void setGain(int index, double gain);
     void setMaxSpanSeconds(int seconds);
+    /// 通道数上限（通配订阅可能一次涌入几百路，超出的直接不收）
+    void setMaxChannels(int maxChannels);
 
     qint64 earliestMs() const;
     qint64 latestMs() const;
@@ -55,6 +59,8 @@ signals:
     void channelRemoved(int index);
     void channelUpdated(int index);
     void dataUpdated();
+    /// 触到通道上限时发出一次（limit 为上限值）
+    void channelLimitHit(int limit);
 
 private:
     struct Channel
@@ -66,12 +72,16 @@ private:
 
     void touch();
     void emitDataUpdated();
+    /// 新增通道后统一排序、重建索引并发出 channelsReset()
+    void commitChannelOrder();
 
     QVector<Channel> m_channels;
     QHash<QString, int> m_index;
     QTimer *m_throttle = nullptr;
     bool m_dirty = false;
     int m_maxSpanSeconds = 6 * 3600;
+    int m_maxChannels = 128;
+    bool m_limitReported = false;
 };
 
 } // namespace sw

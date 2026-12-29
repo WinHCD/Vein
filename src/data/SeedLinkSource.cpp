@@ -71,6 +71,14 @@ SeedLinkSource::SeedLinkSource(const SourceConfig &config, QObject *parent)
     m_heartbeat->setInterval(2000);
     connect(m_heartbeat, &QTimer::timeout, this, &SeedLinkSource::checkFreezeJump);
 
+    // 数据合并：通配订阅（如台站填 *）时服务端一次会推几十上百路包，
+    // 逐包 emit 会给 UI 线程排队上千个事件，表现为窗口不走了、点哪儿都没反应；
+    // 这里统一按 100 ms 合并成一批再发
+    m_flush = new QTimer(this);
+    m_flush->setSingleShot(true);
+    m_flush->setInterval(100);
+    connect(m_flush, &QTimer::timeout, this, &SeedLinkSource::flushPending);
+
     // 锁屏/后台被系统冻结后，回前台时主动评估连接（被动断线事件可能已丢失或延迟）
     connect(qApp, &QGuiApplication::applicationStateChanged, this,
             [this](Qt::ApplicationState state) {
@@ -195,6 +203,11 @@ void SeedLinkSource::stop()
         m_resumeGrace->stop();
     if (m_reconnectTimer)
         m_reconnectTimer->stop();
+    if (m_flush) {
+        m_flush->stop();
+        m_pendingBlocks.clear();
+        m_pendingInfos.clear();
+    }
     if (m_socket) {
         m_socket->disconnect(this);
         m_socket->abort();
@@ -551,9 +564,12 @@ void SeedLinkSource::handleInfo(const QByteArray &text)
     if (info.contains(QLatin1String("ERROR"))) {
         if (info.contains(QLatin1String("sequence"), Qt::CaseInsensitive))
             m_seqResumeSupported = false; // 服务端不支持序号续传，降级为纯实时
-        // 订阅被服务端拒绝（如位置码不存在的 SELECT）时给出可见反馈
+        // 订阅被服务端拒绝（如位置码不存在、通配无法解析）时给出可见反馈。
+        // 关键：必须立刻断开——有的服务端拒绝后仍会继续推「与订阅无关」的全网数据流，
+        // 应用会一直收、一直过滤，看起来就是加载一会儿后假死
         emit errorOccurred(QStringLiteral("SeedLink 订阅被拒绝: %1").arg(info.left(160)));
-        setStatus(QStringLiteral("订阅被拒绝：%1").arg(info.left(60)));
+        stop();
+        setStatus(QStringLiteral("订阅被拒绝，已断开：%1").arg(info.simplified().left(60)));
         return;
     }
     if (!m_started && info.contains(QLatin1String("END"))) {
@@ -572,24 +588,11 @@ QByteArray SeedLinkSource::buildSelection(const SourceConfig &config) const
     const QString location = config.location.trimmed();
     const QString channel = config.channel.isEmpty() ? QStringLiteral("*") : config.channel;
 
-    // STATION/SELECT 本身就支持通道通配（如 SELECT BH?）与位置前缀，
-    // 只有台站/台网通配或逗号列表时才需要 DATA 选择器
-    const bool wildcard = network.contains(QLatin1Char('*')) || station.contains(QLatin1Char('*'))
-        || station.contains(QLatin1Char(','));
-
+    // STATION/SELECT 是标准写法，台站位支持 * 和逗号列表（STATION * TW），
+    // 之前对通配订阅改用 "DATA TW_*/*/BHZ" 这种带斜杠的选择器是 RingServer 不认的语法，
+    // 服务端直接回 ERROR（还会继续推与订阅无关的数据）；这里统一走 STATION/SELECT
     QByteArray commands;
-    if (wildcard) {
-        // DATA [seq] NET_STA/LOC/CHA：不带序号表示从下一可用包（实时）开始，
-        // 不能写死序号 1（会变成从最早历史开始拉，且部分服务端直接拒绝）
-        const QString selector = network + QLatin1Char('_') + station + QLatin1Char('/')
-            + location + QLatin1Char('/') + channel;
-        const QByteArray seq = m_seqResumeSupported ? m_lastSeq.value(network + QLatin1Char('_') + station)
-                                                    : QByteArray();
-        if (seq.isEmpty())
-            commands += QStringLiteral("DATA %1\r\n").arg(selector).toUtf8();
-        else
-            commands += "DATA " + seq + " " + selector.toUtf8() + "\r\n";
-    } else {
+    {
         const QStringList stations = station.split(QLatin1Char(','), Qt::SkipEmptyParts);
         const QStringList channels = channel.split(QLatin1Char(','), Qt::SkipEmptyParts);
         // SELECT 语法为 <location><channel>，位置码需拼在通道前，
@@ -677,10 +680,10 @@ void SeedLinkSource::handleData(const QByteArray &payload, const QByteArray &seq
 
     m_lastDataMs = QDateTime::currentMSecsSinceEpoch();
     ++m_dataPackets;
-    emit blocksReady(blocks);
 
-    QVector<ChannelInfo> infos;
-    infos.reserve(blocks.size());
+    // 先攒着，100 ms 后统一发一次信号（见 flushPending）
+    m_pendingBlocks += blocks;
+    m_pendingInfos.reserve(m_pendingInfos.size() + blocks.size());
     for (const SampleBlock &block : blocks) {
         ChannelInfo info;
         info.id = block.id;
@@ -688,10 +691,24 @@ void SeedLinkSource::handleData(const QByteArray &payload, const QByteArray &seq
         info.startMs = block.startMs;
         info.endMs = block.endMs();
         info.streaming = true;
-        infos.append(info);
+        m_pendingInfos.append(info);
     }
-    emit channelsReady(infos);
+    if (m_flush && !m_flush->isActive())
+        m_flush->start();
+}
 
+void SeedLinkSource::flushPending()
+{
+    if (m_pendingBlocks.isEmpty())
+        return;
+
+    QVector<SampleBlock> blocks;
+    blocks.swap(m_pendingBlocks);
+    QVector<ChannelInfo> infos;
+    infos.swap(m_pendingInfos);
+
+    emit blocksReady(blocks);
+    emit channelsReady(infos);
     setStatus(QStringLiteral("实时接收 · %1 包 · %2")
                   .arg(m_dataPackets)
                   .arg(TimeUtil::clock(m_lastDataMs)));

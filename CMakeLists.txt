@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(Vein VERSION 1.0.0 LANGUAGES CXX)
+project(Vein VERSION 1.0.1 LANGUAGES CXX)
 
 if(WIN32)
     enable_language(RC)   # Windows 资源（exe 图标）编译
@@ -129,7 +129,7 @@ set_target_properties(Vein PROPERTIES
     QT_ANDROID_PACKAGE_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/android"
     QT_ANDROID_PACKAGE_NAME "org.vein.viewer"
     QT_ANDROID_VERSION_NAME "${PROJECT_VERSION}"
-    QT_ANDROID_VERSION_CODE 1
+    QT_ANDROID_VERSION_CODE 2
     QT_ANDROID_MIN_SDK_VERSION 26
     QT_ANDROID_TARGET_SDK_VERSION 34
 )
